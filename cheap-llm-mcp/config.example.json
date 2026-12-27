@@ -1,0 +1,12 @@
+{
+  "baseUrl": "http://127.0.0.1:8787/v1",
+  "apiKey": "sk-你的key",
+  "defaultModel": "deepseek-v4.1-flash-1214",
+  "models": {
+    "flash": "deepseek-v4.1-flash-1214",
+    "glm": "glm-5.3",
+    "kimi": "kimi-k3.1-pro"
+  },
+  "maxTokens": 8192,
+  "timeoutMs": 180000
+}

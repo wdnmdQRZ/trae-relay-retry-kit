@@ -1,0 +1,14 @@
+{
+  "name": "cheap-llm-mcp",
+  "version": "1.0.0",
+  "description": "零依赖 MCP Server：让主模型通过 ask_model 工具把子任务交给便宜/自定义子模型执行",
+  "main": "server.js",
+  "bin": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=14"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>中转站重试代理</title>
+<style>
+  body { font-family: system-ui, "Microsoft YaHei", sans-serif; margin: 24px; max-width: 1000px; color: #222; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .hint { color: #666; font-size: 13px; line-height: 1.7; }
+  fieldset { border: 1px solid #ccc; margin: 16px 0; padding: 12px 16px; }
+  legend { font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 16px; }
+  label { display: block; font-size: 13px; color: #444; }
+  input[type=text], input[type=number], input[type=password], textarea { width: 100%; box-sizing: border-box; padding: 5px 6px; margin-top: 3px; }
+  textarea { font-family: Consolas, monospace; }
+  input[type=checkbox] { margin-top: 6px; }
+  button { padding: 6px 16px; cursor: pointer; }
+  .stats { display: flex; gap: 20px; flex-wrap: wrap; font-size: 14px; }
+  .stats b { font-size: 18px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border-bottom: 1px solid #eee; padding: 4px 6px; text-align: left; vertical-align: top; }
+  #msg { margin-left: 10px; font-size: 13px; color: #0a7a2f; }
+  .warn { color: #b45309; }
+  code { background: #f3f3f3; padding: 1px 4px; }
+</style>
+</head>
+<body>
+<h1>中转站重试代理</h1>
+<p class="hint">
+  遇到 429（模型服务商请求频率超限）自动等待并重试；只在开始输出前重试，流式响应原样透传。
+</p>
+
+<fieldset>
+  <legend>配置</legend>
+  <div class="grid">
+    <label>监听端口（修改后需重启）<input type="number" id="port"></label>
+    <label>上游基础地址（如 https://relay.example.com）<input type="text" id="upstream"></label>
+    <label>最大重试次数<input type="number" id="maxRetries"></label>
+    <label>初始退避（毫秒）<input type="number" id="baseDelayMs"></label>
+    <label>最大退避（毫秒）<input type="number" id="maxDelayMs"></label>
+    <label>重试总预算（毫秒）<input type="number" id="retryBudgetMs"></label>
+    <label>单次请求超时（毫秒）<input type="number" id="requestTimeoutMs"></label>
+    <label>重试 5xx 响应<input type="checkbox" id="retry5xx"></label>
+  </div>
+  <p style="margin:10px 0 0"><button onclick="save()">保存配置</button><span id="msg"></span></p>
+  <p class="hint">
+    用法：TRAE「设置 &gt; 模型 &gt; 添加模型 &gt; 自定义模型」，API 格式选 OpenAI Chat Completions，
+    请求地址填 <code id="proxyUrl">http://127.0.0.1:8787/v1/chat/completions</code>（或关掉“完整 URL”填基础地址 <code id="proxyBase">http://127.0.0.1:8787</code>），
+    API 密钥、模型 ID 照填中转站的。<br>
+    上游基础地址填中转站地址，如 <code>https://xxx.com</code> 或 <code>https://xxx.com/v1</code>（写完整 <code>.../v1/chat/completions</code> 也可以）。
+  </p>
+</fieldset>
+
+<fieldset>
+  <legend>状态 <button onclick="reset()" style="float:right;font-weight:400">重置</button></legend>
+  <div class="stats">
+    <span>请求总数 <b id="sTotal">-</b></span>
+    <span>重试次数 <b id="sRetries">-</b></span>
+    <span>重试后成功 <b id="sRetriedOk">-</b></span>
+    <span>失败 <b id="sFail">-</b></span>
+    <span>运行时长 <b id="sUp">-</b></span>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>子模型（cheap-llm-mcp）</legend>
+  <p class="hint">
+    主模型调用 <code>ask_model</code> 时用的子模型配置，保存在 <code id="cheapPath">-</code>；保存后立即生效。
+  </p>
+  <div class="grid">
+    <label>默认子模型<input type="text" id="cDefaultModel"></label>
+    <label>子模型上游地址<input type="text" id="cBaseUrl"></label>
+    <label>最大输出 Token<input type="number" id="cMaxTokens"></label>
+    <label>超时（毫秒）<input type="number" id="cTimeoutMs"></label>
+    <label>API 密钥（留空不改）<input type="password" id="cApiKey" autocomplete="off"></label>
+  </div>
+  <label style="margin-top:10px">别名（每行一个：别名=模型ID）
+    <textarea id="cModels" rows="4"></textarea>
+  </label>
+  <p style="margin:10px 0 0"><button onclick="saveCheap()">保存子模型配置</button><span id="cheapMsg" style="margin-left:10px;font-size:13px;color:#0a7a2f"></span></p>
+
+  <div style="margin-top:14px;border-top:1px dashed #ddd;padding-top:10px">
+    <label>测试 ask_model：模型（别名或 ID，留空用默认）<input type="text" id="tModel" placeholder="如 flash / glm"></label>
+    <label style="margin-top:6px">测试内容<input type="text" id="tPrompt" value="只回复两个字：收到"></label>
+    <p style="margin:8px 0 0"><button onclick="testCheap()">测试</button><span id="testMsg" style="margin-left:10px;font-size:13px"></span></p>
+    <pre id="testOut" style="white-space:pre-wrap;background:#f6f6f6;padding:8px;font-size:12px;display:none;margin:8px 0 0"></pre>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>最近日志（最新 100 条，1 秒自动刷新）</legend>
+  <table>
+    <thead><tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>尝试</th><th>耗时(ms)</th><th>备注</th></tr></thead>
+    <tbody id="logs"></tbody>
+  </table>
+</fieldset>
+
+<script>
+var loaded = false;
+
+function $(id) { return document.getElementById(id); }
+
+function fmtTime(t) {
+  var d = new Date(t);
+  function p(n) { return String(n).padStart(2, '0'); }
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
+async function refresh() {
+  try {
+    var r = await fetch('/api/state');
+    var s = await r.json();
+    if (!loaded) {
+      loaded = true;
+      ['port', 'upstream', 'maxRetries', 'baseDelayMs', 'maxDelayMs', 'retryBudgetMs', 'requestTimeoutMs'].forEach(function (k) {
+        $(k).value = s.config[k];
+      });
+      $('retry5xx').checked = !!s.config.retry5xx;
+    }
+    $('sTotal').textContent = s.stats.totalRequests;
+    $('sRetries').textContent = s.stats.totalRetries;
+    $('sRetriedOk').textContent = s.stats.retriedSuccess;
+    $('sFail').textContent = s.stats.totalFailed;
+    $('sUp').textContent = s.stats.uptimeSec + 's';
+    $('proxyUrl').textContent = 'http://127.0.0.1:' + s.activePort + '/v1/chat/completions';
+    $('proxyBase').textContent = 'http://127.0.0.1:' + s.activePort;
+    if (s.restartRequired) $('msg').innerHTML = '<span class="warn">端口已改，重启后生效（当前仍是 ' + s.activePort + '）</span>';
+    var rows = s.logs.slice().reverse().map(function (l) {
+      return '<tr><td>' + fmtTime(l.t) + '</td><td>' + esc(l.method) + '</td><td>' + esc(l.path) + '</td><td>' + l.status + '</td><td>' + l.attempts + '</td><td>' + l.ms + '</td><td>' + esc(l.note || '') + '</td></tr>';
+    }).join('');
+    $('logs').innerHTML = rows || '<tr><td colspan="7" style="color:#888">暂无请求</td></tr>';
+  } catch (e) {
+    // 服务未启动时静默
+  }
+}
+
+async function save() {
+  var payload = {
+    port: Number($('port').value),
+    upstream: $('upstream').value,
+    maxRetries: Number($('maxRetries').value),
+    baseDelayMs: Number($('baseDelayMs').value),
+    maxDelayMs: Number($('maxDelayMs').value),
+    retryBudgetMs: Number($('retryBudgetMs').value),
+    requestTimeoutMs: Number($('requestTimeoutMs').value),
+    retry5xx: $('retry5xx').checked
+  };
+  var r = await fetch('/api/config', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  var j = await r.json();
+  $('msg').textContent = j.ok ? (j.restartRequired ? '已保存，端口需重启生效' : '已保存') : ('保存失败：' + j.error);
+  if (j.ok && !j.restartRequired) {
+    setTimeout(function () { if ($('msg').textContent === '已保存') $('msg').textContent = ''; }, 2000);
+  }
+}
+
+async function reset() {
+  await fetch('/api/reset', { method: 'POST' });
+  refresh();
+}
+
+async function loadCheap() {
+  try {
+    var r = await fetch('/api/cheap');
+    var j = await r.json();
+    $('cheapPath').textContent = j.path || '-';
+    var c = j.config;
+    $('cDefaultModel').value = c.defaultModel || '';
+    $('cBaseUrl').value = c.baseUrl || '';
+    $('cMaxTokens').value = c.maxTokens;
+    $('cTimeoutMs').value = c.timeoutMs;
+    $('cModels').value = Object.keys(c.models || {}).map(function (k) { return k + '=' + c.models[k]; }).join('\n');
+    $('cApiKey').value = '';
+    $('cApiKey').placeholder = c.hasApiKey ? ('已配置 ' + c.apiKeyMasked + '，留空不改') : '未配置，请填写';
+  } catch (e) {
+    // 忽略
+  }
+}
+
+async function saveCheap() {
+  var models = {};
+  $('cModels').value.split(/\r?\n/).forEach(function (line) {
+    var i = line.indexOf('=');
+    if (i > 0) {
+      var k = line.slice(0, i).trim();
+      var v = line.slice(i + 1).trim();
+      if (k && v) models[k] = v;
+    }
+  });
+  var payload = {
+    defaultModel: $('cDefaultModel').value,
+    baseUrl: $('cBaseUrl').value,
+    maxTokens: Number($('cMaxTokens').value),
+    timeoutMs: Number($('cTimeoutMs').value),
+    models: models
+  };
+  var key = $('cApiKey').value.trim();
+  if (key) payload.apiKey = key;
+  var r = await fetch('/api/cheap', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  var j = await r.json();
+  $('cheapMsg').textContent = j.ok ? '已保存（立即生效）' : ('保存失败：' + j.error);
+  if (j.ok) {
+    loadCheap();
+    setTimeout(function () { if ($('cheapMsg').textContent.indexOf('已保存') === 0) $('cheapMsg').textContent = ''; }, 2000);
+  }
+}
+
+async function testCheap() {
+  var prompt = $('tPrompt').value.trim();
+  if (!prompt) { $('testMsg').textContent = '请输入测试内容'; return; }
+  $('testMsg').textContent = '测试中…';
+  $('testOut').style.display = 'none';
+  try {
+    var r = await fetch('/api/cheap/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: prompt, model: $('tModel').value.trim() })
+    });
+    var j = await r.json();
+    if (j.ok) {
+      $('testMsg').innerHTML = '<span style="color:#0a7a2f">成功：' + esc(j.model) + ' · ' + j.ms + 'ms</span>';
+      $('testOut').style.display = 'block';
+      $('testOut').textContent = j.text || '(空)';
+    } else {
+      $('testMsg').innerHTML = '<span style="color:#b91c1c">失败：' + esc(j.error || '未知错误') + '</span>';
+    }
+  } catch (e) {
+    $('testMsg').textContent = '请求失败：' + e.message;
+  }
+}
+
+refresh();
+loadCheap();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>

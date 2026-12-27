@@ -1,0 +1,13 @@
+{
+  "name": "relay-retry-proxy",
+  "version": "1.0.0",
+  "description": "本地 OpenAI 兼容重试代理：中转站 429 时自动退避重试，带极简 Web 面板",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=14"
+  },
+  "license": "MIT"
+}
